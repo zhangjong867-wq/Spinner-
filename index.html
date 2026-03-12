@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Blade Spinner</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background: radial-gradient(circle, #1a1a1a 0%, #000000 100%);
+            font-family: 'Segoe UI', sans-serif;
+            user-select: none;
+            touch-action: none;
+        }
+
+        #ui {
+            position: absolute;
+            top: 30px;
+            width: 100%;
+            text-align: center;
+            color: #00d2ff;
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        #speed-val {
+            font-size: 4rem;
+            font-weight: 900;
+            text-shadow: 0 0 20px rgba(0, 210, 255, 0.7);
+            margin: 0;
+        }
+
+        .label {
+            letter-spacing: 4px;
+            font-size: 0.8rem;
+            opacity: 0.7;
+            text-transform: uppercase;
+        }
+
+        .hint {
+            position: absolute;
+            bottom: 20px;
+            width: 100%;
+            text-align: center;
+            color: white;
+            opacity: 0.3;
+            font-size: 0.7rem;
+            letter-spacing: 1px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <p id="speed-val">0</p>
+        <div class="label">Интенсивность вращения</div>
+    </div>
+
+    <div class="hint">КЛИКАЙТЕ ДЛЯ РАЗГОНА ЛЕЗВИЙ</div>
+
+    <script>
+        let scene, camera, renderer, spinnerGroup;
+        let rotationSpeed = 0;
+        const friction = 0.99;
+        const acceleration = 0.15;
+        
+        // Звуковой движок
+        let audioCtx, osc, gain, filter;
+        let audioStarted = false;
+
+        function initAudio() {
+            if (audioStarted) return;
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            osc = audioCtx.createOscillator();
+            osc.type = 'sawtooth'; // Более "металлический" звук для лезвий
+            
+            filter = audioCtx.createBiquadFilter();
+            filter.type = 'lowpass';
+            filter.frequency.value = 500;
+
+            gain = audioCtx.createGain();
+            gain.gain.value = 0;
+
+            osc.connect(filter);
+            filter.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            audioStarted = true;
+        }
+
+        function createBlade() {
+            // Форма лезвия на основе фото (изогнутый полумесяц)
+            const shape = new THREE.Shape();
+            shape.moveTo(0.2, 0);
+            shape.quadraticCurveTo(0.5, 0.2, 1.2, 2.5); // Внешний изгиб
+            shape.quadraticCurveTo(0.2, 1.5, -0.5, 2.8); // Острое окончание
+            shape.quadraticCurveTo(-0.2, 1.2, 0.2, 0); // Внутренний возврат
+
+            const extrudeSettings = { depth: 0.2, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.05 };
+            const geometry = new THREE.ExtrudeGeometry(shape, extrudeSettings);
+            
+            // Материалы: черная основа и яркий край
+            const baseMat = new THREE.MeshStandardMaterial({ color: 0x111111, metalness: 0.9, roughness: 0.3 });
+            const neonColors = [0x00f2ff, 0xff0055, 0x00ff88];
+            
+            const group = new THREE.Group();
+            const mesh = new THREE.Mesh(geometry, baseMat);
+            group.add(mesh);
+
+            // Добавляем неоновую полоску по краю (синий свет с фото)
+            const edgeGeometry = new THREE.EdgesGeometry(geometry);
+            const edgeMat = new THREE.LineBasicMaterial({ color: 0x00d2ff, linewidth: 2 });
+            const edges = new THREE.LineSegments(edgeGeometry, edgeMat);
+            group.add(edges);
+
+            return group;
+        }
+
+        function init() {
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.z = 6;
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            document.body.appendChild(renderer.domElement);
+
+            spinnerGroup = new THREE.Group();
+
+            // Центральный колпачок (черный матовый как на фото)
+            const capGeom = new THREE.CylinderGeometry(0.7, 0.7, 0.6, 32);
+            const capMat = new THREE.MeshStandardMaterial({ color: 0x151515, roughness: 0.5, metalness: 0.2 });
+            const cap = new THREE.Mesh(capGeom, capMat);
+            cap.rotation.x = Math.PI / 2;
+            spinnerGroup.add(cap);
+
+            // Создаем 3 лезвия как на фото
+            for(let i = 0; i < 3; i++) {
+                const blade = createBlade();
+                blade.rotation.z = (i * Math.PI * 2) / 3;
+                spinnerGroup.add(blade);
+            }
+
+            scene.add(spinnerGroup);
+
+            // Освещение для металлического блеска
+            const light1 = new THREE.PointLight(0xffffff, 1.5);
+            light1.position.set(5, 5, 5);
+            scene.add(light1);
+            
+            const light2 = new THREE.PointLight(0x00d2ff, 1);
+            light2.position.set(-5, -5, 2);
+            scene.add(light2);
+
+            scene.add(new THREE.AmbientLight(0xffffff, 0.3));
+
+            // События
+            const onAction = () => {
+                initAudio();
+                rotationSpeed += acceleration;
+                if (rotationSpeed > 4) rotationSpeed = 4;
+            };
+
+            window.addEventListener('mousedown', onAction);
+            window.addEventListener('touchstart', (e) => { e.preventDefault(); onAction(); }, { passive: false });
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+
+            animate();
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            spinnerGroup.rotation.z += rotationSpeed;
+            
+            // Динамический наклон для 3D глубины
+            spinnerGroup.rotation.x = Math.sin(Date.now() * 0.0015) * 0.2;
+            spinnerGroup.rotation.y = Math.cos(Date.now() * 0.0015) * 0.1;
+
+            rotationSpeed *= friction;
+
+            // Звук
+            if (audioStarted) {
+                const vol = Math.min(rotationSpeed * 0.3, 0.25);
+                gain.gain.setTargetAtTime(vol, audioCtx.currentTime, 0.1);
+                osc.frequency.setTargetAtTime(60 + (rotationSpeed * 120), audioCtx.currentTime, 0.1);
+                filter.frequency.setTargetAtTime(200 + (rotationSpeed * 800), audioCtx.currentTime, 0.1);
+            }
+
+            document.getElementById('speed-val').innerText = Math.floor(rotationSpeed * 500);
+            renderer.render(scene, camera);
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
